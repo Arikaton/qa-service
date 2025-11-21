@@ -22,10 +22,19 @@ func NewHandler(db *gorm.DB, logger *log.Logger) *Handler {
 	return &Handler{db: db, log: logger}
 }
 
+func loggingMiddleware(logger *log.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		logger.Printf("%s %s %s", r.Method, r.URL.Path, r.RemoteAddr)
+		next.ServeHTTP(w, r)
+		logger.Printf("Completed in %v", time.Since(start))
+	})
+}
+
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/questions", h.handleQuestions)
-	mux.HandleFunc("/questions/", h.handleQuestionWithSubroutes)
-	mux.HandleFunc("/answers", h.handleAnswerByID)
+	mux.Handle("/questions", loggingMiddleware(h.log, http.HandlerFunc(h.handleQuestions)))
+	mux.Handle("/questions/", loggingMiddleware(h.log, http.HandlerFunc(h.handleQuestionWithSubroutes)))
+	mux.Handle("/answers", loggingMiddleware(h.log, http.HandlerFunc(h.handleAnswerByID)))
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -41,7 +50,7 @@ func writeError(w http.ResponseWriter, status int, message string) {
 func (h *Handler) handleQuestions(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		h.listQuestions(w, r)
+		h.listQuestions(w)
 	case http.MethodPost:
 		h.createQuestion(w, r)
 	default:
@@ -49,7 +58,7 @@ func (h *Handler) handleQuestions(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) listQuestions(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) listQuestions(w http.ResponseWriter) {
 	var questions []models.Question
 	if err := h.db.Order("created_at DESC").Find(&questions).Error; err != nil {
 		h.log.Println("listQuestions: ", err)
@@ -110,15 +119,15 @@ func (h *Handler) handleQuestionWithSubroutes(w http.ResponseWriter, r *http.Req
 
 	switch r.Method {
 	case http.MethodGet:
-		h.getQuestion(w, r, uint(id))
+		h.getQuestion(w, uint(id))
 	case http.MethodDelete:
-		h.deleteQuestion(w, r, uint(id))
+		h.deleteQuestion(w, uint(id))
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
 
-func (h *Handler) getQuestion(w http.ResponseWriter, r *http.Request, id uint) {
+func (h *Handler) getQuestion(w http.ResponseWriter, id uint) {
 	var q models.Question
 	if err := h.db.Preload("Answers").First(&q, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -133,7 +142,7 @@ func (h *Handler) getQuestion(w http.ResponseWriter, r *http.Request, id uint) {
 	writeJSON(w, http.StatusOK, q)
 }
 
-func (h *Handler) deleteQuestion(w http.ResponseWriter, r *http.Request, id uint) {
+func (h *Handler) deleteQuestion(w http.ResponseWriter, id uint) {
 	if err := h.db.Delete(&models.Question{}, id).Error; err != nil {
 		h.log.Println("deleteQuestion: ", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -218,15 +227,15 @@ func (h *Handler) handleAnswerByID(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
-		h.getAnswer(w, r, uint(id))
+		h.getAnswer(w, uint(id))
 	case http.MethodDelete:
-		h.deleteAnswer(w, r, uint(id))
+		h.deleteAnswer(w, uint(id))
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
 
-func (h *Handler) getAnswer(w http.ResponseWriter, r *http.Request, id uint) {
+func (h *Handler) getAnswer(w http.ResponseWriter, id uint) {
 	var a models.Answer
 	if err := h.db.First(&a, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -240,7 +249,7 @@ func (h *Handler) getAnswer(w http.ResponseWriter, r *http.Request, id uint) {
 	writeJSON(w, http.StatusOK, a)
 }
 
-func (h *Handler) deleteAnswer(w http.ResponseWriter, r *http.Request, id uint) {
+func (h *Handler) deleteAnswer(w http.ResponseWriter, id uint) {
 	if err := h.db.Delete(&models.Answer{}, id).Error; err != nil {
 		h.log.Println("deleteAnswer:", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
