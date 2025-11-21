@@ -31,10 +31,32 @@ func loggingMiddleware(logger *log.Logger, next http.Handler) http.Handler {
 	})
 }
 
+type AppError struct {
+	Status  int
+	Message string
+}
+
+func (e *AppError) Error() string {
+	return e.Message
+}
+
+// Новый тип хендлера, возвращающий ошибку
+// вместо обычного http.HandlerFunc
+type AppHandlerFunc func(w http.ResponseWriter, r *http.Request) *AppError
+
+func errorMiddleware(next AppHandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := next(w, r); err != nil {
+			writeJSON(w, err.Status, map[string]string{"error": err.Message})
+		}
+	})
+}
+
+// Обновляем регистрацию маршрутов
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
-	mux.Handle("/questions", loggingMiddleware(h.log, http.HandlerFunc(h.handleQuestions)))
-	mux.Handle("/questions/", loggingMiddleware(h.log, http.HandlerFunc(h.handleQuestionWithSubroutes)))
-	mux.Handle("/answers", loggingMiddleware(h.log, http.HandlerFunc(h.handleAnswerByID)))
+	mux.Handle("/questions", loggingMiddleware(h.log, errorMiddleware(h.handleQuestions)))
+	mux.Handle("/questions/", loggingMiddleware(h.log, errorMiddleware(h.handleQuestionWithSubroutes)))
+	mux.Handle("/answers", loggingMiddleware(h.log, errorMiddleware(h.handleAnswerByID)))
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -47,39 +69,38 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
-func (h *Handler) handleQuestions(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleQuestions(w http.ResponseWriter, r *http.Request) *AppError {
 	switch r.Method {
 	case http.MethodGet:
-		h.listQuestions(w)
+		return h.listQuestions(w)
 	case http.MethodPost:
-		h.createQuestion(w, r)
+		return h.createQuestion(w, r)
 	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		return &AppError{Status: http.StatusMethodNotAllowed, Message: "method not allowed"}
 	}
 }
 
-func (h *Handler) listQuestions(w http.ResponseWriter) {
+func (h *Handler) listQuestions(w http.ResponseWriter) *AppError {
 	var questions []models.Question
 	if err := h.db.Order("created_at DESC").Find(&questions).Error; err != nil {
 		h.log.Println("listQuestions: ", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		return &AppError{Status: http.StatusInternalServerError, Message: "internal error"}
 	}
 	writeJSON(w, http.StatusOK, questions)
+	return nil
 }
 
 type createQuestionRequest struct {
 	Text string `json:"text"`
 }
 
-func (h *Handler) createQuestion(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) createQuestion(w http.ResponseWriter, r *http.Request) *AppError {
 	var req createQuestionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON")
-		return
+		return &AppError{Status: http.StatusBadRequest, Message: "invalid JSON"}
 	}
 	if strings.TrimSpace(req.Text) == "" {
-		writeError(w, http.StatusBadRequest, "text is required")
-		return
+		return &AppError{Status: http.StatusBadRequest, Message: "text is required"}
 	}
 
 	q := models.Question{
@@ -89,67 +110,63 @@ func (h *Handler) createQuestion(w http.ResponseWriter, r *http.Request) {
 
 	if err := h.db.Create(&q).Error; err != nil {
 		h.log.Println("createQuestion: ", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
+		return &AppError{Status: http.StatusInternalServerError, Message: "internal error"}
 	}
 
 	writeJSON(w, http.StatusCreated, q)
+	return nil
 }
 
-func (h *Handler) handleQuestionWithSubroutes(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleQuestionWithSubroutes(w http.ResponseWriter, r *http.Request) *AppError {
 	path := strings.TrimPrefix(r.URL.Path, "/questions/")
 	if path == "" {
-		w.WriteHeader(http.StatusNotFound)
-		return
+		return &AppError{Status: http.StatusNotFound, Message: "not found"}
 	}
 
 	if strings.HasSuffix(path, "/answers") || strings.HasSuffix(path, "/answers/") {
 		idPart := strings.TrimSuffix(path, "/answers")
 		idPart = strings.TrimSuffix(idPart, "/")
-		h.handleAnswersForQuestion(w, r, idPart)
-		return
+		return h.handleAnswersForQuestion(w, r, idPart)
 	}
 
 	idStr := strings.Trim(path, "/")
 	id, err := strconv.Atoi(idStr)
 	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid question ID")
-		return
+		return &AppError{Status: http.StatusBadRequest, Message: "invalid question ID"}
 	}
 
 	switch r.Method {
 	case http.MethodGet:
-		h.getQuestion(w, uint(id))
+		return h.getQuestion(w, uint(id))
 	case http.MethodDelete:
-		h.deleteQuestion(w, uint(id))
+		return h.deleteQuestion(w, uint(id))
 	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		return &AppError{Status: http.StatusMethodNotAllowed, Message: "method not allowed"}
 	}
 }
 
-func (h *Handler) getQuestion(w http.ResponseWriter, id uint) {
+func (h *Handler) getQuestion(w http.ResponseWriter, id uint) *AppError {
 	var q models.Question
 	if err := h.db.Preload("Answers").First(&q, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			writeError(w, http.StatusNotFound, "question not found")
-			return
+			return &AppError{Status: http.StatusNotFound, Message: "question not found"}
 		}
 		h.log.Println("getQuestion: ", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
+		return &AppError{Status: http.StatusInternalServerError, Message: "internal error"}
 	}
 
 	writeJSON(w, http.StatusOK, q)
+	return nil
 }
 
-func (h *Handler) deleteQuestion(w http.ResponseWriter, id uint) {
+func (h *Handler) deleteQuestion(w http.ResponseWriter, id uint) *AppError {
 	if err := h.db.Delete(&models.Question{}, id).Error; err != nil {
 		h.log.Println("deleteQuestion: ", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
+		return &AppError{Status: http.StatusInternalServerError, Message: "internal error"}
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // ---------- /questions/{id}/answers (create) ----------
@@ -159,43 +176,37 @@ type createAnswerRequest struct {
 	Text   string `json:"text"`
 }
 
-func (h *Handler) handleAnswersForQuestion(w http.ResponseWriter, r *http.Request, questionIDStr string) {
+func (h *Handler) handleAnswersForQuestion(w http.ResponseWriter, r *http.Request, questionIDStr string) *AppError {
 	id, err := strconv.Atoi(questionIDStr)
 	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid question id")
-		return
+		return &AppError{Status: http.StatusBadRequest, Message: "invalid question id"}
 	}
 
 	switch r.Method {
 	case http.MethodPost:
-		h.createAnswer(w, r, uint(id))
+		return h.createAnswer(w, r, uint(id))
 	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		return &AppError{Status: http.StatusMethodNotAllowed, Message: "method not allowed"}
 	}
 }
 
-func (h *Handler) createAnswer(w http.ResponseWriter, r *http.Request, questionID uint) {
-	// Проверяем, что вопрос существует
+func (h *Handler) createAnswer(w http.ResponseWriter, r *http.Request, questionID uint) *AppError {
 	var q models.Question
 	if err := h.db.First(&q, questionID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			writeError(w, http.StatusNotFound, "question not found")
-			return
+			return &AppError{Status: http.StatusNotFound, Message: "question not found"}
 		}
 		h.log.Println("createAnswer (load question):", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
+		return &AppError{Status: http.StatusInternalServerError, Message: "internal error"}
 	}
 
 	var req createAnswerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON")
-		return
+		return &AppError{Status: http.StatusBadRequest, Message: "invalid JSON"}
 	}
 
 	if strings.TrimSpace(req.UserID) == "" || strings.TrimSpace(req.Text) == "" {
-		writeError(w, http.StatusBadRequest, "user_id and text are required")
-		return
+		return &AppError{Status: http.StatusBadRequest, Message: "user_id and text are required"}
 	}
 
 	a := models.Answer{
@@ -207,53 +218,51 @@ func (h *Handler) createAnswer(w http.ResponseWriter, r *http.Request, questionI
 
 	if err := h.db.Create(&a).Error; err != nil {
 		h.log.Println("createAnswer:", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
+		return &AppError{Status: http.StatusInternalServerError, Message: "internal error"}
 	}
 
 	writeJSON(w, http.StatusCreated, a)
+	return nil
 }
 
 // ---------- /answers/{id} (get + delete) ----------
 
-func (h *Handler) handleAnswerByID(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleAnswerByID(w http.ResponseWriter, r *http.Request) *AppError {
 	path := strings.TrimPrefix(r.URL.Path, "/answers/")
 	idStr := strings.Trim(path, "/")
 	id, err := strconv.Atoi(idStr)
 	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid answer id")
-		return
+		return &AppError{Status: http.StatusBadRequest, Message: "invalid answer id"}
 	}
 
 	switch r.Method {
 	case http.MethodGet:
-		h.getAnswer(w, uint(id))
+		return h.getAnswer(w, uint(id))
 	case http.MethodDelete:
-		h.deleteAnswer(w, uint(id))
+		return h.deleteAnswer(w, uint(id))
 	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
+		return &AppError{Status: http.StatusMethodNotAllowed, Message: "method not allowed"}
 	}
 }
 
-func (h *Handler) getAnswer(w http.ResponseWriter, id uint) {
+func (h *Handler) getAnswer(w http.ResponseWriter, id uint) *AppError {
 	var a models.Answer
 	if err := h.db.First(&a, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			writeError(w, http.StatusNotFound, "answer not found")
-			return
+			return &AppError{Status: http.StatusNotFound, Message: "answer not found"}
 		}
 		h.log.Println("getAnswer:", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
+		return &AppError{Status: http.StatusInternalServerError, Message: "internal error"}
 	}
 	writeJSON(w, http.StatusOK, a)
+	return nil
 }
 
-func (h *Handler) deleteAnswer(w http.ResponseWriter, id uint) {
+func (h *Handler) deleteAnswer(w http.ResponseWriter, id uint) *AppError {
 	if err := h.db.Delete(&models.Answer{}, id).Error; err != nil {
 		h.log.Println("deleteAnswer:", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
+		return &AppError{Status: http.StatusInternalServerError, Message: "internal error"}
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
