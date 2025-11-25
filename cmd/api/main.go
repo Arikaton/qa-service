@@ -1,32 +1,46 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 
-	appconfig "qa-service/internal/config"
-	appdb "qa-service/internal/db"
-	apphttp "qa-service/internal/http"
+	"qa-service/internal/config"
+	"qa-service/internal/handler"
+	"qa-service/internal/repository"
+	"qa-service/internal/usecase"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func main() {
 	logger := log.New(os.Stdout, "[qa-service] ", log.Lshortfile|log.LstdFlags)
 
-	cfg := appconfig.Load()
+	cfg := config.Load()
 
-	db, err := appdb.Open(cfg.DatabaseURL)
+	repo := repository.New(cfg.DatabaseURL)
+	uc := usecase.New(repo)
+	h := handler.New(uc)
 
-	if err != nil {
-		logger.Fatalf("failed to conntect db: %v", err)
-	}
-
-	mux := http.NewServeMux()
-	handler := apphttp.NewHandler(db, logger)
-	handler.RegisterRoutes(mux)
-
-	logger.Printf("Starting HTTP server on %s", cfg.HTTPAddr)
-	if err := http.ListenAndServe(cfg.HTTPAddr, mux); err != nil {
+	fmt.Printf("Starting HTTP server on %s", cfg.HTTPAddr)
+	if err := http.ListenAndServe(cfg.HTTPAddr, Router(h)); err != nil {
 		logger.Fatalf("HTTP server failed: %v", err)
 	}
+}
+
+func Router(h *handler.Handler) http.Handler {
+	r := chi.NewRouter()
+	r.Use(h.LoggingMiddleware())
+
+	r.Get("/questions", h.GetQuestionsHandlerFunc)
+	r.Post("/question", h.CreateQuestionHandlerFunc)
+	r.Get("/question/{id}", h.GetQuestionHandlerFunc)
+	r.Delete("/question/{id}", h.DeleteQuestionHandlerFunc)
+
+	r.Post("/questions/{id}/answer", h.CreateAnswerHandlerFunc)
+	r.Get("/answers/{id}", h.GetAnswerHandlerFunc)
+	r.Delete("/answers/{id}", h.DeleteAnswerHandlerFunc)
+
+	return r
 }
