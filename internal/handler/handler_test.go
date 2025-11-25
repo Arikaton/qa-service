@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"qa-service/internal/entities"
 	"qa-service/internal/handler/models"
 	"testing"
@@ -16,6 +18,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
 	"gorm.io/gorm"
+)
+
+var (
+	logger = log.New(os.Stdout, "[test]", log.Lshortfile)
 )
 
 func TestHandler_CreateQuestionHandlerFunc(t *testing.T) {
@@ -53,7 +59,7 @@ func TestHandler_CreateQuestionHandlerFunc(t *testing.T) {
 
 			mockUsecase := NewMockUsecase(ctrl)
 			mockUsecase.EXPECT().CreateQuestion(gomock.Any(), v.text).Return(v.repoErr).Times(v.times)
-			h := New(mockUsecase)
+			h := New(mockUsecase, logger)
 
 			w := httptest.NewRecorder()
 			h.CreateQuestionHandlerFunc(w, req)
@@ -114,7 +120,7 @@ func TestHandler_GetQuestionHandlerFunc(t *testing.T) {
 
 			mockUsecase := NewMockUsecase(ctrl)
 			mockUsecase.EXPECT().GetQuestion(gomock.Any(), gomock.Any()).Return(v.wantRes, v.repoErr).Times(v.times)
-			h := New(mockUsecase)
+			h := New(mockUsecase, logger)
 
 			chiCtx.URLParams.Add("id", v.id)
 			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, chiCtx))
@@ -179,7 +185,7 @@ func TestHandler_GetQuestionsHandlerFunc(t *testing.T) {
 
 			mockUsecase := NewMockUsecase(ctrl)
 			mockUsecase.EXPECT().GetQuestions(gomock.Any()).Return(v.wantRes, v.repoErr).Times(v.times)
-			h := New(mockUsecase)
+			h := New(mockUsecase, logger)
 
 			chiCtx.URLParams.Add("id", v.id)
 			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, chiCtx))
@@ -240,7 +246,7 @@ func TestHandler_DeleteQuestionHandlerFunc(t *testing.T) {
 
 			mockUsecase := NewMockUsecase(ctrl)
 			mockUsecase.EXPECT().DeleteQuestion(gomock.Any(), gomock.Any()).Return(v.repoErr).Times(v.times)
-			h := New(mockUsecase)
+			h := New(mockUsecase, logger)
 
 			chiCtx.URLParams.Add("id", v.id)
 			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, chiCtx))
@@ -295,7 +301,7 @@ func TestHandler_CreateAnswerHandlerFuncHandlerFunc(t *testing.T) {
 
 			mockUsecase := NewMockUsecase(ctrl)
 			mockUsecase.EXPECT().CreateAnswer(gomock.Any(), gomock.Any(), v.text, gomock.Any()).Return(v.repoErr).Times(v.times)
-			h := New(mockUsecase)
+			h := New(mockUsecase, logger)
 
 			w := httptest.NewRecorder()
 			h.CreateAnswerHandlerFunc(w, req)
@@ -357,7 +363,7 @@ func TestHandler_GetAnswerHandlerFunc(t *testing.T) {
 
 			mockUsecase := NewMockUsecase(ctrl)
 			mockUsecase.EXPECT().GetAnswer(gomock.Any(), gomock.Any()).Return(v.wantRes, v.repoErr).Times(v.times)
-			h := New(mockUsecase)
+			h := New(mockUsecase, logger)
 
 			chiCtx.URLParams.Add("id", v.id)
 			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, chiCtx))
@@ -418,7 +424,7 @@ func TestHandler_DeleteAnswerHandlerFunc(t *testing.T) {
 
 			mockUsecase := NewMockUsecase(ctrl)
 			mockUsecase.EXPECT().DeleteAnswer(gomock.Any(), gomock.Any()).Return(v.repoErr).Times(v.times)
-			h := New(mockUsecase)
+			h := New(mockUsecase, logger)
 
 			chiCtx.URLParams.Add("id", v.id)
 			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, chiCtx))

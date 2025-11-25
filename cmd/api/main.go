@@ -16,20 +16,19 @@ import (
 
 func main() {
 	logger := log.New(os.Stdout, "[qa-service] ", log.Lshortfile|log.LstdFlags)
-
 	cfg := config.Load()
 
 	repo := repository.New(cfg.DatabaseURL)
 	uc := usecase.New(repo)
-	h := handler.New(uc)
+	h := handler.New(uc, logger)
 
 	fmt.Printf("Starting HTTP server on %s", cfg.HTTPAddr)
-	if err := http.ListenAndServe(cfg.HTTPAddr, Router(h)); err != nil {
+	if err := http.ListenAndServe(cfg.HTTPAddr, registerRoutes(h)); err != nil {
 		logger.Fatalf("HTTP server failed: %v", err)
 	}
 }
 
-func Router(h *handler.Handler) http.Handler {
+func registerRoutes(h *handler.Handler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(h.LoggingMiddleware())
 
