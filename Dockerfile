@@ -1,11 +1,10 @@
 # ---------- build stage ----------
-FROM golang:1.23-alpine AS builder
+FROM golang:1.24-alpine AS builder
 
 WORKDIR /app
 
 RUN apk add --no-cache git ca-certificates
 
-# установим goose
 RUN go install github.com/pressly/goose/v3/cmd/goose@v3.25.0
 
 COPY go.mod .
@@ -32,5 +31,4 @@ COPY migrations ./migrations
 
 EXPOSE 8080
 
-# Сначала миграции, потом запуск сервиса
 CMD goose -dir ./migrations postgres "$DATABASE_URL" up && ./qa-service

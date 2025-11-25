@@ -13,11 +13,20 @@ services:
     volumes:
       - qa_pgdata:/var/lib/postgresql/data
 
+  migrate:
+    build: .
+    depends_on:
+      - db
+    entrypoint: ["goose", "postgres://postgres:postgres@db:5432/qa?sslmode=disable", "up"]
+    volumes:
+      - ./migrations:/app/migrations
+
   api:
     build: .
     container_name: qa-api
     depends_on:
       - db
+      - migrate
     environment:
       DATABASE_URL: postgres://postgres:postgres@db:5432/qa?sslmode=disable
       HTTP_ADDR: ":8080"
